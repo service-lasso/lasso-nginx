@@ -104,9 +104,9 @@ async function waitForOk(url, timeoutMs = 20_000) {
   throw lastError ?? new Error(`Timed out waiting for ${url}`);
 }
 
-async function stopNginx(binaryPath, extractRoot, configPath, child) {
-  spawnSync(binaryPath, ["-p", extractRoot, "-c", configPath, "-s", "stop"], {
-    cwd: extractRoot,
+async function stopNginx(binaryPath, serviceRoot, configPath, child) {
+  spawnSync(binaryPath, ["-p", serviceRoot, "-c", configPath, "-s", "stop"], {
+    cwd: serviceRoot,
     stdio: "ignore",
     shell: false,
   });
@@ -128,10 +128,11 @@ async function stopNginx(binaryPath, extractRoot, configPath, child) {
 
 const artifact = await packageNginx(platform, nginxVersion);
 const verifyRoot = path.join(repoRoot, "output", "verify", nginxVersion, platform);
-const extractRoot = path.join(verifyRoot, "extract");
-const runtimeRoot = path.join(extractRoot, "runtime");
-const logsRoot = path.join(extractRoot, "logs");
-const tempNginxRoot = path.join(extractRoot, "temp");
+const serviceRoot = path.join(verifyRoot, "service");
+const extractRoot = path.join(serviceRoot, ".state", "extracted", "current");
+const runtimeRoot = path.join(serviceRoot, "runtime");
+const logsRoot = path.join(serviceRoot, "logs");
+const tempNginxRoot = path.join(serviceRoot, "temp");
 const serviceManifest = JSON.parse(await readFile(path.join(repoRoot, "service.json"), "utf8"));
 const command = serviceManifest.artifact.platforms[platform].command;
 const binaryPath = path.resolve(extractRoot, command);
@@ -193,11 +194,11 @@ await writeFile(
 
 const commandline = serviceManifest.commandline?.[platform] ?? serviceManifest.commandline?.default;
 const renderedCommandline = commandline
-  .replaceAll("${SERVICE_ROOT}", extractRoot)
+  .replaceAll("${SERVICE_ROOT}", serviceRoot)
   .replaceAll("${HTTP_PORT}", String(httpPort));
 const args = parseCommandlineArgs(renderedCommandline);
 const nginx = spawn(binaryPath, args, {
-  cwd: extractRoot,
+  cwd: serviceRoot,
   stdio: ["ignore", "pipe", "pipe"],
   windowsHide: true,
 });
@@ -221,5 +222,5 @@ try {
   console.error(stderr);
   throw error;
 } finally {
-  await stopNginx(binaryPath, extractRoot, path.join("runtime", "nginx.conf"), nginx);
+  await stopNginx(binaryPath, serviceRoot, path.join("runtime", "nginx.conf"), nginx);
 }

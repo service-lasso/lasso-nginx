@@ -184,6 +184,7 @@ await writeFile(
   "<!doctype html><html><body><h1>Service Lasso NGINX</h1></body></html>\n",
   "utf8",
 );
+await writeFile(path.join(runtimeRoot, "www", "health"), "ok\n", "utf8");
 await writeFile(
   path.join(runtimeRoot, "nginx.conf"),
   serviceManifest.config.files[0].content.replaceAll("${HTTP_PORT}", String(httpPort)),

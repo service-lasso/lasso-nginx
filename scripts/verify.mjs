@@ -143,12 +143,19 @@ if (serviceManifest.id !== "nginx" || serviceManifest.version !== nginxVersion) 
   throw new Error(`Unexpected service manifest identity: ${JSON.stringify({ id: serviceManifest.id, version: serviceManifest.version })}`);
 }
 
+if ("healthcheck" in serviceManifest) {
+  throw new Error("NGINX service.json must use canonical healthchecks[] instead of singular healthcheck.");
+}
+
 if (
-  serviceManifest.healthcheck?.type !== "http" ||
-  serviceManifest.healthcheck.url !== "http://127.0.0.1:${HTTP_PORT}/health" ||
-  serviceManifest.healthcheck.expected_status !== 200
+  !Array.isArray(serviceManifest.healthchecks) ||
+  serviceManifest.healthchecks.length !== 1 ||
+  serviceManifest.healthchecks[0]?.id !== "http-health" ||
+  serviceManifest.healthchecks[0].type !== "http" ||
+  serviceManifest.healthchecks[0].url !== "http://127.0.0.1:${HTTP_PORT}/health" ||
+  serviceManifest.healthchecks[0].expected_status !== 200
 ) {
-  throw new Error(`NGINX service.json must declare HTTP /health readiness: ${JSON.stringify(serviceManifest.healthcheck)}`);
+  throw new Error(`NGINX service.json must declare canonical HTTP /health readiness: ${JSON.stringify(serviceManifest.healthchecks)}`);
 }
 
 if (serviceManifest.ports?.http !== 18080) {

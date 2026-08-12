@@ -104,8 +104,62 @@ async function waitForOk(url, timeoutMs = 20_000) {
   throw lastError ?? new Error(`Timed out waiting for ${url}`);
 }
 
-async function stopNginx(binaryPath, serviceRoot, configPath, child) {
-  spawnSync(binaryPath, ["-p", serviceRoot, "-c", configPath, "-s", "stop"], {
+function renderServiceText(value, serviceRoot, httpPort) {
+  return value
+    .replaceAll("${SERVICE_ROOT}", serviceRoot)
+    .replaceAll("${HTTP_PORT}", String(httpPort));
+}
+
+function selectPlatformValue(values, targetPlatform = platform) {
+  return values?.[targetPlatform] ?? values?.default;
+}
+
+function validateStopAction(serviceManifest) {
+  const action = serviceManifest.actions?.stop;
+  if (!action || action.mode !== "command" || action.requiredState !== "running") {
+    throw new Error(`NGINX service.json must declare a running-state command stop action: ${JSON.stringify(action)}`);
+  }
+
+  const expected = {
+    win32: {
+      executable: "${SERVICE_ROOT}\\.state\\extracted\\current\\nginx.exe",
+      configPath: "runtime\\nginx.conf",
+    },
+    darwin: {
+      executable: "${SERVICE_ROOT}/.state/extracted/current/sbin/nginx",
+      configPath: "runtime/nginx.conf",
+    },
+    linux: {
+      executable: "${SERVICE_ROOT}/.state/extracted/current/sbin/nginx",
+      configPath: "runtime/nginx.conf",
+    },
+    default: {
+      executable: "${SERVICE_ROOT}/.state/extracted/current/sbin/nginx",
+      configPath: "runtime/nginx.conf",
+    },
+  };
+
+  for (const [targetPlatform, expectation] of Object.entries(expected)) {
+    const commandline = action.commandline?.[targetPlatform];
+    if (!commandline) {
+      throw new Error(`NGINX stop action is missing ${targetPlatform} commandline.`);
+    }
+    const [executable, ...args] = parseCommandlineArgs(commandline);
+    const expectedArgs = ["-p", "${SERVICE_ROOT}", "-c", expectation.configPath, "-s", "quit"];
+    if (executable !== expectation.executable || JSON.stringify(args) !== JSON.stringify(expectedArgs)) {
+      throw new Error(`NGINX stop action ${targetPlatform} commandline drifted: ${JSON.stringify({ executable, args })}`);
+    }
+  }
+}
+
+async function stopNginxWithManifestAction(serviceManifest, serviceRoot, httpPort, child) {
+  const action = serviceManifest.actions.stop;
+  const commandline = selectPlatformValue(action.commandline);
+  if (!commandline) {
+    throw new Error(`NGINX stop action is missing a commandline for ${platform}.`);
+  }
+  const [executable, ...args] = parseCommandlineArgs(renderServiceText(commandline, serviceRoot, httpPort));
+  spawnSync(executable, args, {
     cwd: serviceRoot,
     stdio: "ignore",
     shell: false,
@@ -146,6 +200,8 @@ if (serviceManifest.id !== "nginx" || serviceManifest.version !== nginxVersion) 
 if ("healthcheck" in serviceManifest) {
   throw new Error("NGINX service.json must use canonical healthchecks[] instead of singular healthcheck.");
 }
+
+validateStopAction(serviceManifest);
 
 if (
   !Array.isArray(serviceManifest.healthchecks) ||
@@ -200,9 +256,7 @@ await writeFile(
 );
 
 const commandline = serviceManifest.commandline?.[platform] ?? serviceManifest.commandline?.default;
-const renderedCommandline = commandline
-  .replaceAll("${SERVICE_ROOT}", serviceRoot)
-  .replaceAll("${HTTP_PORT}", String(httpPort));
+const renderedCommandline = renderServiceText(commandline, serviceRoot, httpPort);
 const args = parseCommandlineArgs(renderedCommandline);
 const nginx = spawn(binaryPath, args, {
   cwd: serviceRoot,
@@ -229,5 +283,5 @@ try {
   console.error(stderr);
   throw error;
 } finally {
-  await stopNginx(binaryPath, serviceRoot, path.join("runtime", "nginx.conf"), nginx);
+  await stopNginxWithManifestAction(serviceManifest, serviceRoot, httpPort, nginx);
 }

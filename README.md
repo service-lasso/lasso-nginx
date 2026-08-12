@@ -26,8 +26,9 @@ The service manifest declares:
 
 - service id `nginx`
 - a managed daemon process, not a provider marker
-- HTTP port `18080`
-- `/health` readiness on `http://127.0.0.1:${HTTP_PORT}/health`
+- canonical `endpoints[]` entries for the local HTTP listener, web URL, and `/health` URL
+- preferred HTTP endpoint port `18080`
+- `/health` readiness on `http://127.0.0.1:${endpoint.web.port}/health`
 - `NGINX_HTTP_PORT`, `NGINX_URL`, and `NGINX_ROOT` environment outputs
 - manifest-owned `runtime/nginx.conf` and `runtime/www/index.html` files
 

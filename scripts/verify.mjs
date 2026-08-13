@@ -107,7 +107,11 @@ async function waitForOk(url, timeoutMs = 20_000) {
 function renderServiceText(value, serviceRoot, httpPort) {
   return value
     .replaceAll("${SERVICE_ROOT}", serviceRoot)
-    .replaceAll("${HTTP_PORT}", String(httpPort));
+    .replaceAll("${HTTP_PORT}", String(httpPort))
+    .replaceAll("${endpoint.web.bind}", "127.0.0.1")
+    .replaceAll("${endpoint.web.port}", String(httpPort))
+    .replaceAll("${endpoint.web_url.url}", `http://127.0.0.1:${httpPort}/`)
+    .replaceAll("${endpoint.health.url}", `http://127.0.0.1:${httpPort}/health`);
 }
 
 function selectPlatformValue(values, targetPlatform = platform) {
@@ -203,24 +207,66 @@ if ("healthcheck" in serviceManifest) {
 
 validateStopAction(serviceManifest);
 
+if ("ports" in serviceManifest || "urls" in serviceManifest || "portmapping" in serviceManifest) {
+  throw new Error("NGINX service.json must author service interfaces through canonical endpoints[] only.");
+}
+
+const expectedEndpoints = [
+  {
+    id: "web",
+    kind: "network",
+    label: "Web",
+    direction: "inbound",
+    transport: "tcp",
+    protocol: "http",
+    bind: "127.0.0.1",
+    port: { default: 18080, strategy: "preferred" },
+    exposure: "local",
+    required: true,
+    primary: true,
+  },
+  {
+    id: "web_url",
+    kind: "url",
+    label: "Web",
+    target: "web",
+    url: "http://127.0.0.1:${endpoint.web.port}/",
+    exposure: "local",
+    primary: true,
+  },
+  {
+    id: "health",
+    kind: "url",
+    label: "Health",
+    target: "web",
+    url: "http://127.0.0.1:${endpoint.web.port}/health",
+    exposure: "local",
+    required: true,
+  },
+];
+
+if (JSON.stringify(serviceManifest.endpoints) !== JSON.stringify(expectedEndpoints)) {
+  throw new Error(`NGINX service.json endpoints drifted: ${JSON.stringify(serviceManifest.endpoints)}`);
+}
+
 if (
   !Array.isArray(serviceManifest.healthchecks) ||
   serviceManifest.healthchecks.length !== 1 ||
   serviceManifest.healthchecks[0]?.id !== "http-health" ||
   serviceManifest.healthchecks[0].type !== "http" ||
-  serviceManifest.healthchecks[0].url !== "http://127.0.0.1:${HTTP_PORT}/health" ||
+  serviceManifest.healthchecks[0].url !== "http://127.0.0.1:${endpoint.web.port}/health" ||
   serviceManifest.healthchecks[0].expected_status !== 200
 ) {
   throw new Error(`NGINX service.json must declare canonical HTTP /health readiness: ${JSON.stringify(serviceManifest.healthchecks)}`);
 }
 
-if (serviceManifest.ports?.http !== 18080) {
-  throw new Error(`NGINX service.json ports drifted: ${JSON.stringify(serviceManifest.ports)}`);
-}
-
-for (const key of ["NGINX_HTTP_PORT", "NGINX_URL", "NGINX_ROOT"]) {
-  if (!serviceManifest.env?.[key] || !serviceManifest.globalenv?.[key]) {
-    throw new Error(`NGINX service.json is missing env/globalenv ${key}.`);
+for (const [key, expectedValue] of Object.entries({
+  NGINX_HTTP_PORT: "${endpoint.web.port}",
+  NGINX_URL: "${endpoint.web_url.url}",
+  NGINX_ROOT: "${SERVICE_ROOT}",
+})) {
+  if (serviceManifest.env?.[key] !== expectedValue || serviceManifest.globalenv?.[key] !== expectedValue) {
+    throw new Error(`NGINX service.json env/globalenv ${key} drifted.`);
   }
 }
 
@@ -251,7 +297,7 @@ await writeFile(
 await writeFile(path.join(runtimeRoot, "www", "health"), "ok\n", "utf8");
 await writeFile(
   path.join(runtimeRoot, "nginx.conf"),
-  serviceManifest.config.files[0].content.replaceAll("${HTTP_PORT}", String(httpPort)),
+  renderServiceText(serviceManifest.config.files[0].content, serviceRoot, httpPort),
   "utf8",
 );
 
